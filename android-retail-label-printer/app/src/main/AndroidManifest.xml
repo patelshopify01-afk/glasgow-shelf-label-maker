@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- CSV import/export. On API 29+ we use the Storage Access Framework
+         (document picker) which needs no broad storage permission. The legacy
+         permissions below are scoped to old SUNMI devices (API <= 28). -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <!-- SUNMI built-in printer service binding -->
+    <uses-permission android:name="com.sunmi.peripheral.printer.PRINTER" />
+
+    <!-- Bluetooth (only if you connect an external SUNMI BT printer). The
+         built-in SUNMI printer uses the bound AIDL service and needs none of these. -->
+    <uses-permission android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"
+        tools:targetApi="s" />
+
+    <!-- USB host (only if you connect an external SUNMI USB printer) -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+
+    <!-- The SUNMI hardware scanner delivers results via a system broadcast;
+         no special permission is required to receive it. -->
+
+    <application
+        android:name=".LabelPrinterApp"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.RetailLabelPrinter"
+        tools:targetApi="31">
+
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.RetailLabelPrinter">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -1,0 +1,153 @@
+/*
+ * ============================================================================
+ *  REAL SUNMI PRINTER IMPLEMENTATION  —  ACTIVATION TEMPLATE
+ * ============================================================================
+ *
+ * This file ships as ".kt.template" so the project compiles WITHOUT the SUNMI
+ * SDK. To drive real hardware:
+ *
+ *   1. Add the SUNMI printer dependency (pick ONE) in app/build.gradle.kts:
+ *        implementation(name = "SunmiPrinterLibrary", ext = "aar")   // local AAR in app/libs/
+ *        // or, with the JitPack repo enabled in settings.gradle.kts:
+ *        implementation("com.sunmi:printerlibrary:1.0.18")
+ *
+ *   2. Rename this file to: SunmiPrinterController.kt
+ *
+ *   3. In sunmi/SunmiPrinterManager.kt -> PrinterFactory.create(), return
+ *        SunmiPrinterController(context)  instead of  MockSunmiPrinterManager().
+ *
+ *   4. Verify the imports below match your SDK version (package names can vary
+ *      slightly between SUNMI SDK releases).
+ *
+ * The class already maps the printer-agnostic LabelTemplateRenderer.LabelCommand
+ * stream onto SunmiPrinterService calls, including status checks for the error
+ * states the UI handles (no paper, not connected, service not bound).
+ * ============================================================================
+ */
+package com.retail.labelprinter.sunmi
+
+import android.content.Context
+import android.os.RemoteException
+import android.util.Log
+import com.retail.labelprinter.data.local.entity.Item
+import com.retail.labelprinter.data.settings.AppSettings
+import com.sunmi.peripheral.printer.InnerPrinterCallback
+import com.sunmi.peripheral.printer.InnerPrinterManager
+import com.sunmi.peripheral.printer.SunmiPrinterService
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
+
+private const val TAG = "SunmiPrinter"
+
+class SunmiPrinterController(
+    private val context: Context,
+    private val renderer: LabelTemplateRenderer = LabelTemplateRenderer()
+) : SunmiPrinterManager {
+
+    @Volatile
+    private var service: SunmiPrinterService? = null
+
+    private val callback = object : InnerPrinterCallback() {
+        override fun onConnected(s: SunmiPrinterService?) { service = s }
+        override fun onDisconnected() { service = null }
+    }
+
+    override fun connect() {
+        try {
+            InnerPrinterManager.getInstance().bindService(context, callback)
+        } catch (e: Exception) {
+            Log.e(TAG, "bindService failed", e)
+        }
+    }
+
+    override fun disconnect() {
+        try {
+            InnerPrinterManager.getInstance().unBindService(context, callback)
+        } catch (_: Exception) {
+        } finally {
+            service = null
+        }
+    }
+
+    override suspend fun checkStatus(): PrinterResult {
+        val s = service ?: return PrinterResult.Error(
+            PrinterError.SERVICE_NOT_BOUND, "Printer service not connected."
+        )
+        return try {
+            when (s.updatePrinterState()) {
+                1 -> PrinterResult.Success                                              // running/normal
+                3 -> PrinterResult.Error(PrinterError.OUT_OF_PAPER, "Out of paper.")
+                4 -> PrinterResult.Error(PrinterError.OVERHEATED, "Printer overheated.")
+                else -> PrinterResult.Error(PrinterError.PRINTER_NOT_CONNECTED, "Printer not ready.")
+            }
+        } catch (e: RemoteException) {
+            PrinterResult.Error(PrinterError.UNKNOWN, e.message ?: "Unknown printer error.")
+        }
+    }
+
+    override suspend fun printLabel(item: Item, copies: Int, settings: AppSettings): PrinterResult {
+        // Honor "Test mode": log the rendered label instead of sending it to hardware.
+        if (settings.testMode) {
+            val preview = renderer.renderPlainText(item, settings)
+            repeat(copies.coerceAtLeast(1)) { i ->
+                Log.i(TAG, "[TEST MODE] ----- Label ${i + 1}/${copies.coerceAtLeast(1)} -----\n$preview")
+            }
+            return PrinterResult.Success
+        }
+
+        val pre = checkStatus()
+        if (pre is PrinterResult.Error) return pre
+        val s = service ?: return PrinterResult.Error(
+            PrinterError.SERVICE_NOT_BOUND, "Printer service not connected."
+        )
+
+        return try {
+            repeat(copies.coerceAtLeast(1)) {
+                renderer.buildCommands(item, settings).forEach { cmd -> execute(s, cmd) }
+            }
+            PrinterResult.Success
+        } catch (e: RemoteException) {
+            PrinterResult.Error(PrinterError.UNKNOWN, e.message ?: "Print failed.")
+        }
+    }
+
+    override suspend fun printTestLabel(settings: AppSettings): PrinterResult {
+        val sample = Item(
+            barcode = "0123456789012",
+            description = "Sample Shelf Label",
+            price = 4.99,
+            department = "Grocery",
+            size = "500g",
+            brand = "Acme"
+        )
+        return printLabel(sample, 1, settings)
+    }
+
+    /** Map one renderer command onto SunmiPrinterService calls. */
+    private fun execute(s: SunmiPrinterService, cmd: LabelTemplateRenderer.LabelCommand) {
+        when (cmd) {
+            is LabelTemplateRenderer.LabelCommand.Text -> {
+                s.setAlignment(cmd.align.toSunmi(), null)
+                s.setFontSize(cmd.sizeSp, null)
+                // SUNMI has no per-line bold toggle in all SDKs; emphasise via size.
+                s.printText(cmd.value + "\n", null)
+            }
+            is LabelTemplateRenderer.LabelCommand.Barcode -> {
+                s.setAlignment(1, null) // center
+                // 8 = CODE128; height in dots; width factor 2; text below (2).
+                s.printBarCode(cmd.value, 8, cmd.heightDots, 2, 2, null)
+                s.lineWrap(1, null)
+            }
+            is LabelTemplateRenderer.LabelCommand.Divider ->
+                s.printText(cmd.char.toString().repeat(32) + "\n", null)
+            is LabelTemplateRenderer.LabelCommand.Feed -> s.lineWrap(cmd.lines, null)
+            LabelTemplateRenderer.LabelCommand.Cut -> runCatching { s.cutPaper(null) }
+        }
+    }
+
+    private fun LabelTemplateRenderer.Align.toSunmi(): Int = when (this) {
+        LabelTemplateRenderer.Align.LEFT -> 0
+        LabelTemplateRenderer.Align.CENTER -> 1
+        LabelTemplateRenderer.Align.RIGHT -> 2
+    }
+}

@@ -1,0 +1,8 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base theme. Compose drives the real colors at runtime; this exists so the
+         splash/window background is correct before Compose draws its first frame. -->
+    <style name="Theme.RetailLabelPrinter" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@color/brand_primary</item>
+        <item name="android:windowBackground">@color/surface</item>
+    </style>
+</resources>
